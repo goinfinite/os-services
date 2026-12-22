@@ -3,6 +3,12 @@
 ## Services v2
 
 ```log
+2.2.3 - 2026/12/22
+fix(ci): shard service test matrix to stay under GitHub's 256-job limit (Issue #80)
+feat(ci): test a nightly version sample and allow the full catalog on demand
+fix(python): quote the 3.10 version so YAML keeps it as a string
+chore(java): remove duplicate zulu-jre-21 version
+
 2.2.2 - 2026/11/03
 fix(php): overwrite the webserver configs on reinstall
 
