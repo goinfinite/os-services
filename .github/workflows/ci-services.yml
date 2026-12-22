@@ -3,6 +3,15 @@ on:
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
+    inputs:
+      scope:
+        description: "Version test scope"
+        required: false
+        default: "sample"
+        type: choice
+        options:
+          - sample
+          - all
 
 permissions:
   contents: read
@@ -11,8 +20,9 @@ jobs:
   discover:
     runs-on: ubuntu-latest
     outputs:
-      MATRIX: ${{ steps.discover.outputs.MATRIX }}
+      SHARDS: ${{ steps.discover.outputs.SHARDS }}
       ALL_ITEMS: ${{ steps.discover.outputs.ALL_ITEMS }}
+      SCOPE: ${{ steps.discover.outputs.SCOPE }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,6 +32,8 @@ jobs:
           python-version: "3.x"
       - name: Discover and classify services
         id: discover
+        env:
+          TEST_SCOPE: ${{ inputs.scope || 'sample' }}
         run: |
           set -euo pipefail
           pip install pyyaml -q
@@ -29,6 +41,9 @@ jobs:
           import json, os, re, yaml
 
           catalogDirs = ["database", "runtime", "webserver", "other"]
+          matrixJobLimit = 256
+          aliasServiceVersions = {"latest", "lts", "legacy"}
+          sampleNewestCount = 5
           namePattern = r"^[a-zA-Z0-9_-]{1,64}$"
           versionPattern = r"^[a-zA-Z0-9._-]{1,64}$"
           manifestFileNames = ("manifest.json", "manifest.yml", "manifest.yaml")
@@ -46,16 +61,82 @@ jobs:
                       return json.load(manifestHandle)
                   return yaml.safe_load(manifestHandle)
 
-          def recordSkippedItem(allItems, itemName, itemType, itemNature, skipReason):
+          def recordSkippedItem(
+              allItems, itemName, itemType, itemNature, skipReason,
+              itemVersion="", itemPortProtocol="",
+          ):
               allItems.append({
                   "name": itemName,
                   "type": itemType,
                   "nature": itemNature,
-                  "version": "",
-                  "portProtocol": "",
+                  "version": itemVersion,
+                  "portProtocol": itemPortProtocol,
                   "status": "skip",
                   "error": skipReason,
               })
+
+          def buildVersionSortKey(version):
+              numericParts = tuple(
+                  int(numericPart)
+                  for numericPart in re.findall(r"\d+", version)
+              )
+              if not numericParts:
+                  return (0,)
+              return numericParts
+
+          def selectTestVersions(versions, testScope):
+              uniqueVersions = list(dict.fromkeys(versions))
+              if testScope == "all":
+                  return uniqueVersions
+              aliasSelection = [
+                  version for version in uniqueVersions
+                  if version in aliasServiceVersions
+              ]
+              concreteVersions = [
+                  version for version in uniqueVersions
+                  if version not in aliasServiceVersions
+              ]
+              newestSelection = sorted(
+                  concreteVersions,
+                  key=buildVersionSortKey,
+                  reverse=True,
+              )[:sampleNewestCount]
+              oldestSelection = (
+                  [min(concreteVersions, key=buildVersionSortKey)]
+                  if concreteVersions
+                  else []
+              )
+              selectedVersions = set(aliasSelection)
+              selectedVersions.update(newestSelection)
+              selectedVersions.update(oldestSelection)
+              return [
+                  version for version in uniqueVersions
+                  if version in selectedVersions
+              ]
+
+          def buildTestShards(testItems, matrixJobLimit):
+              if not testItems:
+                  return []
+              shardCount = (len(testItems) + matrixJobLimit - 1) // matrixJobLimit
+              itemsPerShard = (len(testItems) + shardCount - 1) // shardCount
+              testShards = []
+              for shardStart in range(0, len(testItems), itemsPerShard):
+                  shardItems = testItems[shardStart:shardStart + itemsPerShard]
+                  if len(shardItems) > matrixJobLimit:
+                      raise SystemExit(
+                          "::error::TestMatrixShardExceedsLimit: "
+                          f"shard {len(testShards) + 1} has {len(shardItems)} jobs"
+                          f" but GitHub Actions allows at most {matrixJobLimit}"
+                      )
+                  testShards.append({
+                      "index": len(testShards) + 1,
+                      "items": shardItems,
+                  })
+              return testShards
+
+          testScope = os.environ.get("TEST_SCOPE", "sample")
+          if testScope not in ("sample", "all"):
+              raise SystemExit(f"::error::InvalidTestScope: {testScope}")
 
           repoRoot = os.environ.get("GITHUB_WORKSPACE", ".")
           allItems = []
@@ -137,12 +218,25 @@ jobs:
 
                   seenNames.add(name)
 
+                  validVersions = []
                   for versionValue in versions:
                       version = str(versionValue)
                       if not re.match(versionPattern, version):
                           recordSkippedItem(
                               allItems, name, itemType, itemNature,
                               f"InvalidVersion: {version}",
+                          )
+                          continue
+                      validVersions.append(version)
+
+                  selectedVersions = set(
+                      selectTestVersions(validVersions, testScope)
+                  )
+                  for version in validVersions:
+                      if version not in selectedVersions:
+                          recordSkippedItem(
+                              allItems, name, itemType, itemNature,
+                              "NotInTestSample", version, portProtocol,
                           )
                           continue
                       testItems.append({
@@ -162,18 +256,41 @@ jobs:
                           "error": None,
                       })
 
+          testShards = buildTestShards(testItems, matrixJobLimit)
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputHandle:
-              outputHandle.write("MATRIX=" + json.dumps(testItems) + "\n")
+              outputHandle.write("SHARDS=" + json.dumps(testShards) + "\n")
               outputHandle.write("ALL_ITEMS=" + json.dumps(allItems) + "\n")
+              outputHandle.write("SCOPE=" + testScope + "\n")
 
           summaryLines = [
               f"Discovered {len(allItems)} services, {len(testItems)} testable"
+              f" across {len(testShards)} matrix shard(s)"
+              f" [scope={testScope}]"
           ]
+          for testShard in testShards:
+              summaryLines.append(
+                  f"  SHARD {testShard['index']}:"
+                  f" {len(testShard['items'])} test job(s)"
+              )
+          sampledOutCount = 0
           for catalogItem in allItems:
-              if catalogItem["status"] == "skip":
-                  summaryLines.append(
-                      f"  SKIP {catalogItem['name']}: {catalogItem.get('error', '')}"
-                  )
+              if catalogItem["status"] != "skip":
+                  continue
+              if catalogItem.get("error") == "NotInTestSample":
+                  sampledOutCount += 1
+                  continue
+              skipVersion = catalogItem.get("version", "")
+              skipLabel = catalogItem["name"]
+              if skipVersion:
+                  skipLabel += f" v{skipVersion}"
+              summaryLines.append(
+                  f"  SKIP {skipLabel}: {catalogItem.get('error', '')}"
+              )
+          if sampledOutCount:
+              summaryLines.append(
+                  f"  SKIP {sampledOutCount} version(s) outside test sample"
+              )
           for testItem in testItems:
               summaryLines.append(
                   f"  TEST {testItem['name']} v{testItem['version']}"
@@ -183,144 +300,17 @@ jobs:
           PYEOF
 
   test:
+    name: "Test shard ${{ matrix.shard.index }}"
     needs: [discover]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      OS_IMAGE_REPOSITORY: "goinfinite/os"
     strategy:
       matrix:
-        item: ${{ fromJson(needs.discover.outputs.MATRIX) }}
+        shard: ${{ fromJson(needs.discover.outputs.SHARDS) }}
       fail-fast: false
-      max-parallel: 4
-    steps:
-      - name: Get latest OS tag
-        id: os-version
-        run: |
-          set -euo pipefail
-          registryBaseUrl="https://registry.hub.docker.com/v2/repositories"
-          tagListUrl="${registryBaseUrl}/${OS_IMAGE_REPOSITORY}/tags?page_size=5"
-          jqTagProgram='.results
-            | map(select((.name | contains("latest")) | not))
-            | sort_by(.last_updated)
-            | reverse
-            | .[0].name
-            // empty'
-          latestTag=$(curl -s "${tagListUrl}" | jq -r "${jqTagProgram}")
-          if [ -z "${latestTag}" ]; then
-            echo "::error::NoUsableOsImageTagFound"
-            exit 1
-          fi
-          echo "OsImageTag: ${latestTag}"
-          echo "OS_TAG=${latestTag}" >> "${GITHUB_OUTPUT}"
-      - name: Pull OS image
-        env:
-          OS_TAG: ${{ steps.os-version.outputs.OS_TAG }}
-        run: |
-          set -euo pipefail
-          docker pull "docker.io/${OS_IMAGE_REPOSITORY}:${OS_TAG}"
-      - name: Start container
-        id: start
-        env:
-          ITEM_NAME: ${{ matrix.item.name }}
-          OS_TAG: ${{ steps.os-version.outputs.OS_TAG }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          containerName="${ITEM_NAME}-ci-${RUN_ID}"
-          echo "CONTAINER_NAME=${containerName}" >> "${GITHUB_OUTPUT}"
-          docker run -d --rm \
-            --name "${containerName}" \
-            --cpus=2 \
-            --memory=4G \
-            --env "PRIMARY_VHOST=goinfinite.local" \
-            --env "LOG_LEVEL=debug" \
-            "docker.io/${OS_IMAGE_REPOSITORY}:${OS_TAG}"
-      - name: Wait for container readiness
-        env:
-          CONTAINER_NAME: ${{ steps.start.outputs.CONTAINER_NAME }}
-        run: |
-          set -euo pipefail
-          echo "WaitingForContainer: ${CONTAINER_NAME}"
-          for readinessAttempt in {1..12}; do
-            if docker exec "${CONTAINER_NAME}" os version >/dev/null 2>&1; then
-              echo "ContainerReady: attempt ${readinessAttempt}"
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::ContainerNotReadyWithin60s"
-          exit 1
-      - name: Install service
-        id: install
-        env:
-          CONTAINER_NAME: ${{ steps.start.outputs.CONTAINER_NAME }}
-          ITEM_NAME: ${{ matrix.item.name }}
-          ITEM_VERSION: ${{ matrix.item.version }}
-          ITEM_PORT_PROTOCOL: ${{ matrix.item.portProtocol }}
-        run: |
-          set -euo pipefail
-          resultFilePath="result-${ITEM_NAME}-${ITEM_VERSION}.json"
-          installOutputPath=$(mktemp)
-          containerLogPath=$(mktemp)
-          containerLogTailBytes=1048576
-          installTimeoutSecs=1500
-          set +e
-          # Outer guard. The OS enforces the manifest installTimeoutSecs first.
-          timeout "${installTimeoutSecs}s" docker exec "${CONTAINER_NAME}" \
-            os services create-installable \
-            -n "${ITEM_NAME}" \
-            -v "${ITEM_VERSION}" \
-            -p "${ITEM_PORT_PROTOCOL}" \
-            > "${installOutputPath}" 2>&1
-          installExitCode=$?
-          set -e
-          docker logs --timestamps "${CONTAINER_NAME}" \
-            > "${containerLogPath}" 2>&1 || true
-          tail -c "${containerLogTailBytes}" "${containerLogPath}" \
-            > "${containerLogPath}.tail"
-          export CI_NAME="${ITEM_NAME}"
-          export CI_VERSION="${ITEM_VERSION}"
-          export CI_PORT="${ITEM_PORT_PROTOCOL}"
-          export CI_EXIT="${installExitCode}"
-          export CI_OUT="${installOutputPath}"
-          export CI_LOGS="${containerLogPath}.tail"
-          export CI_RESULT="${resultFilePath}"
-          python3 << 'PYEOF'
-          import json, os
-
-          with open(os.environ["CI_OUT"], encoding="utf-8") as outputHandle:
-              installOutput = outputHandle.read()
-          with open(os.environ["CI_LOGS"], encoding="utf-8") as logHandle:
-              containerLogs = logHandle.read()
-          resultPayload = {
-              "name": os.environ["CI_NAME"],
-              "version": os.environ["CI_VERSION"],
-              "portProtocol": os.environ["CI_PORT"],
-              "exitCode": int(os.environ["CI_EXIT"]),
-              "output": installOutput,
-              "containerLogs": containerLogs,
-          }
-          with open(os.environ["CI_RESULT"], "w", encoding="utf-8") as resultHandle:
-              json.dump(resultPayload, resultHandle)
-          PYEOF
-          rm -f "${installOutputPath}" "${containerLogPath}" \
-            "${containerLogPath}.tail"
-          echo "EXIT_CODE=${installExitCode}" >> "${GITHUB_OUTPUT}"
-          echo "InstallExitCode: ${installExitCode}"
-      - name: Upload result artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: result-${{ matrix.item.name }}-${{ matrix.item.version }}
-          path: result-${{ matrix.item.name }}-${{ matrix.item.version }}.json
-      - name: Cleanup container
-        if: always()
-        env:
-          CONTAINER_NAME: ${{ steps.start.outputs.CONTAINER_NAME }}
-        run: |
-          set -euo pipefail
-          docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+      # Keep the inner matrix max-parallel of 4 as the global concurrency cap.
+      max-parallel: 1
+    uses: ./.github/workflows/ci-service-test.yml
+    with:
+      items: ${{ toJson(matrix.shard.items) }}
 
   report:
     needs: [discover, test]
@@ -337,6 +327,7 @@ jobs:
         if: always()
         env:
           ALL_ITEMS: ${{ needs.discover.outputs.ALL_ITEMS }}
+          TEST_SCOPE: ${{ needs.discover.outputs.SCOPE }}
         run: |
           set -euo pipefail
           python3 << 'PYEOF'
@@ -353,8 +344,19 @@ jobs:
                   (resultData["name"], resultData["version"])
               ] = resultData
 
+          testScope = os.environ.get("TEST_SCOPE", "all")
           summaryLines = []
           summaryLines.append("# Services CI Results")
+          summaryLines.append("")
+          if testScope == "sample":
+              summaryLines.append(
+                  "Test scope: `sample` (up to 5 newest versions and 1 oldest"
+                  " version per service, plus `latest`/`lts`/`legacy`)."
+              )
+          else:
+              summaryLines.append(
+                  "Test scope: `all` (every valid manifest version)."
+              )
           summaryLines.append("")
           summaryLines.append(
               "| Service | Type | Nature | Version | Port | Status | Details |"

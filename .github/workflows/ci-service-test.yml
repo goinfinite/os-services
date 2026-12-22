@@ -1,0 +1,152 @@
+name: "Services CI Test"
+
+on:
+  workflow_call:
+    inputs:
+      items:
+        description: "JSON encoded list of service/version items for this test shard"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OS_IMAGE_REPOSITORY: "goinfinite/os"
+    strategy:
+      matrix:
+        item: ${{ fromJson(inputs.items) }}
+      fail-fast: false
+      max-parallel: 4
+    steps:
+      - name: Get latest OS tag
+        id: os-version
+        run: |
+          set -euo pipefail
+          registryBaseUrl="https://registry.hub.docker.com/v2/repositories"
+          tagListUrl="${registryBaseUrl}/${OS_IMAGE_REPOSITORY}/tags?page_size=5"
+          jqTagProgram='.results
+            | map(select((.name | contains("latest")) | not))
+            | sort_by(.last_updated)
+            | reverse
+            | .[0].name
+            // empty'
+          latestTag=$(curl -s "${tagListUrl}" | jq -r "${jqTagProgram}")
+          if [ -z "${latestTag}" ]; then
+            echo "::error::NoUsableOsImageTagFound"
+            exit 1
+          fi
+          echo "OsImageTag: ${latestTag}"
+          echo "OS_TAG=${latestTag}" >> "${GITHUB_OUTPUT}"
+      - name: Pull OS image
+        env:
+          OS_TAG: ${{ steps.os-version.outputs.OS_TAG }}
+        run: |
+          set -euo pipefail
+          docker pull "docker.io/${OS_IMAGE_REPOSITORY}:${OS_TAG}"
+      - name: Start container
+        id: start
+        env:
+          ITEM_NAME: ${{ matrix.item.name }}
+          OS_TAG: ${{ steps.os-version.outputs.OS_TAG }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          containerName="${ITEM_NAME}-ci-${RUN_ID}"
+          echo "CONTAINER_NAME=${containerName}" >> "${GITHUB_OUTPUT}"
+          docker run -d --rm \
+            --name "${containerName}" \
+            --cpus=2 \
+            --memory=4G \
+            --env "PRIMARY_VHOST=goinfinite.local" \
+            --env "LOG_LEVEL=debug" \
+            "docker.io/${OS_IMAGE_REPOSITORY}:${OS_TAG}"
+      - name: Wait for container readiness
+        env:
+          CONTAINER_NAME: ${{ steps.start.outputs.CONTAINER_NAME }}
+        run: |
+          set -euo pipefail
+          echo "WaitingForContainer: ${CONTAINER_NAME}"
+          for readinessAttempt in {1..12}; do
+            if docker exec "${CONTAINER_NAME}" os version >/dev/null 2>&1; then
+              echo "ContainerReady: attempt ${readinessAttempt}"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::ContainerNotReadyWithin60s"
+          exit 1
+      - name: Install service
+        id: install
+        env:
+          CONTAINER_NAME: ${{ steps.start.outputs.CONTAINER_NAME }}
+          ITEM_NAME: ${{ matrix.item.name }}
+          ITEM_VERSION: ${{ matrix.item.version }}
+          ITEM_PORT_PROTOCOL: ${{ matrix.item.portProtocol }}
+        run: |
+          set -euo pipefail
+          resultFilePath="result-${ITEM_NAME}-${ITEM_VERSION}.json"
+          installOutputPath=$(mktemp)
+          containerLogPath=$(mktemp)
+          containerLogTailBytes=1048576
+          installTimeoutSecs=1500
+          set +e
+          # Outer guard. The OS enforces the manifest installTimeoutSecs first.
+          timeout "${installTimeoutSecs}s" docker exec "${CONTAINER_NAME}" \
+            os services create-installable \
+            -n "${ITEM_NAME}" \
+            -v "${ITEM_VERSION}" \
+            -p "${ITEM_PORT_PROTOCOL}" \
+            > "${installOutputPath}" 2>&1
+          installExitCode=$?
+          set -e
+          docker logs --timestamps "${CONTAINER_NAME}" \
+            > "${containerLogPath}" 2>&1 || true
+          tail -c "${containerLogTailBytes}" "${containerLogPath}" \
+            > "${containerLogPath}.tail"
+          export CI_NAME="${ITEM_NAME}"
+          export CI_VERSION="${ITEM_VERSION}"
+          export CI_PORT="${ITEM_PORT_PROTOCOL}"
+          export CI_EXIT="${installExitCode}"
+          export CI_OUT="${installOutputPath}"
+          export CI_LOGS="${containerLogPath}.tail"
+          export CI_RESULT="${resultFilePath}"
+          python3 << 'PYEOF'
+          import json, os
+
+          with open(os.environ["CI_OUT"], encoding="utf-8") as outputHandle:
+              installOutput = outputHandle.read()
+          with open(os.environ["CI_LOGS"], encoding="utf-8") as logHandle:
+              containerLogs = logHandle.read()
+          resultPayload = {
+              "name": os.environ["CI_NAME"],
+              "version": os.environ["CI_VERSION"],
+              "portProtocol": os.environ["CI_PORT"],
+              "exitCode": int(os.environ["CI_EXIT"]),
+              "output": installOutput,
+              "containerLogs": containerLogs,
+          }
+          with open(os.environ["CI_RESULT"], "w", encoding="utf-8") as resultHandle:
+              json.dump(resultPayload, resultHandle)
+          PYEOF
+          rm -f "${installOutputPath}" "${containerLogPath}" \
+            "${containerLogPath}.tail"
+          echo "EXIT_CODE=${installExitCode}" >> "${GITHUB_OUTPUT}"
+          echo "InstallExitCode: ${installExitCode}"
+      - name: Upload result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.item.name }}-${{ matrix.item.version }}
+          path: result-${{ matrix.item.name }}-${{ matrix.item.version }}.json
+      - name: Cleanup container
+        if: always()
+        env:
+          CONTAINER_NAME: ${{ steps.start.outputs.CONTAINER_NAME }}
+        run: |
+          set -euo pipefail
+          docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true

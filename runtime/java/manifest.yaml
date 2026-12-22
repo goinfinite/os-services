@@ -265,7 +265,6 @@ versions:
   - zulu-jre-18
   - zulu-jre-19
   - zulu-jre-21
-  - zulu-jre-21
   - zulu-jre-22
   - zulu-jre-javafx-8
   - zulu-jre-javafx-11
