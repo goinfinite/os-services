@@ -29,7 +29,7 @@ installCmdSteps:
   - apt-get update -qq
   - install_packages -y build-essential libssl-dev libreadline-dev zlib1g-dev libffi-dev libyaml-dev
   - mise install ruby@%version%
-  - mise x ruby@%version% -- gem install webrick
+  - case "%version%" in 3.*|4.*) mise x ruby@%version% -- gem install webrick ;; esac
   - if [ ! -f "%startupFile%" ]; then install -o nobody -g nogroup /dev/null %startupFile%; fi
   - |
     if [ ! -s "%startupFile%" ]; then echo "
