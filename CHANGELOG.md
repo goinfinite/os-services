@@ -3,6 +3,9 @@
 ## Services v2
 
 ```log
+2.2.6 - 2026/12/22
+feat(opensearch): enable OpenSearch 3.x on v2 and drop unsupported 2.x versions
+
 2.2.5 - 2026/12/22
 fix(mariadb): keep only trixie-supported versions on v2
 fix(kong): drop bookworm package fallback from v2
