@@ -3,6 +3,9 @@
 ## Services v2
 
 ```log
+2.2.6 - 2026/12/22
+feat(kong): install Kong 3.17 from native Debian Trixie packages (Issue #91)
+
 2.2.5 - 2026/12/22
 fix(mariadb): keep only trixie-supported versions on v2
 fix(kong): drop bookworm package fallback from v2
