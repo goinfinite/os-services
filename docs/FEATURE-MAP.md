@@ -85,7 +85,7 @@ Consumers pin the catalog to their Infinite OS version by cloning a branch inste
 
 **Flow:**
 
-1. `README.md` ("Cross-Version Support") — the mapping table: branch `v0` → OS v0.0.1–v0.1.5, `v1` → v0.1.7–v0.3.2, `v2` → v0.3.3+; all carry `manifestVersion: v1`
+1. `README.md` ("Cross-Version Support") — the mapping table: branch `v0` → OS v0.0.1–v0.1.5 (Debian 11 Bullseye), `v1` → v0.1.7–v0.3.2 (Debian 11 Bullseye), `v2` → v0.3.3+ (Debian 13 Trixie); all carry `manifestVersion: v1`
 2. *(external)* Infinite OS clones the selected branch at install time (`git fetch`-based; referenced to `goinfinite/os src/infra/services/servicesCmdRepo.go` from README)
 
 ---

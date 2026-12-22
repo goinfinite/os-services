@@ -11,14 +11,15 @@ portBindings:
   - 8686/http
 startCmd: vector --config /etc/vector/vector.yaml
 installCmdSteps: 
-  - curl -sSfL https://setup.vector.dev | bash -s -- -y
+  - curl -sSfL https://setup.vector.dev | bash
+  - apt-get update -qq
   - install_packages -qqy vector
   - cp -u %installableServiceAssetsDirPath%/vector.txt /etc/vector/vector.yaml
 uninstallCmdSteps: 
   - apt-get purge -qqy vector
 uninstallFilePaths: 
   - /etc/apt/sources.list.d/vector.list
-  - /usr/share/keyrings/datadog-archive-keyring.gpg
+  - /usr/share/keyrings/vector-archive-keyring.gpg
 execUser: root
 estimatedSizeBytes: 142108693
 avatarUrl: "https://goinfinite.github.io/os-services/other/vector/assets/avatar.png"
