@@ -3,6 +3,15 @@
 ## Services v2
 
 ```log
+2.2.4 - 2026/12/22
+feat(mariadb): add 13.1 and support trixie via bookworm packages
+fix(mariadb): drop EOL 10.6 version and refresh apt index
+fix(redis): use the new repository signing key URL
+fix(vector): update setup script invocation and refresh apt index
+fix(kong): support trixie via bookworm packages and refresh apt index
+fix(ruby): drop unsupported 1.8 version
+docs: document the Debian base image for each repository branch
+
 2.2.3 - 2026/12/22
 fix(ci): shard service test matrix to stay under GitHub's 256-job limit (Issue #80)
 feat(ci): test a nightly version sample and allow the full catalog on demand

@@ -17,9 +17,12 @@ installCmdSteps:
     curl -1sLf "https://packages.konghq.com/public/gateway-313/gpg.B3A98B904066BD1F.key" |
       gpg --dearmor |
       tee /usr/share/keyrings/kong-gateway-313-archive-keyring.gpg >/dev/null
-    curl -1sLf "https://packages.konghq.com/public/gateway-313/config.deb.txt?distro=debian&codename=$(lsb_release -sc)" |
+    kongCodename="$(lsb_release -sc)"
+    if [ "$kongCodename" = "trixie" ]; then kongCodename=bookworm; fi
+    curl -1sLf "https://packages.konghq.com/public/gateway-313/config.deb.txt?distro=debian&codename=${kongCodename}" |
       tee /etc/apt/sources.list.d/kong-gateway-313.list >/dev/null
-  - apt-get -qqy update && install_packages -qqy kong-enterprise-edition=3.13.0.0
+  - apt-get update -qq
+  - install_packages -qqy kong-enterprise-edition=3.13.0.0
   - |
     os db create \
       --db-type postgresql \
