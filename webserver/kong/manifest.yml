@@ -6,7 +6,7 @@ nature: solo
 type: webserver
 description: Kong Gateway is a high-performance API gateway that provides a unified interface for accessing and managing APIs.
 versions:
-  - 3.13
+  - 3.17
 portBindings:
   - 8000/http
   - 8443/https
@@ -14,13 +14,13 @@ startCmd: bash /etc/kong/kong_supervised.sh
 installCmdSteps:
   - os services create-installable --name postgresql
   - |
-    curl -1sLf "https://packages.konghq.com/public/gateway-313/gpg.B3A98B904066BD1F.key" |
+    curl -1sLf "https://packages.konghq.com/public/gateway-317/gpg.0DAAA7AEA101C96E.key" |
       gpg --dearmor |
-      tee /usr/share/keyrings/kong-gateway-313-archive-keyring.gpg >/dev/null
-    curl -1sLf "https://packages.konghq.com/public/gateway-313/config.deb.txt?distro=debian&codename=$(lsb_release -sc)" |
-      tee /etc/apt/sources.list.d/kong-gateway-313.list >/dev/null
+      tee /usr/share/keyrings/kong-gateway-317-archive-keyring.gpg >/dev/null
+    curl -1sLf "https://packages.konghq.com/public/gateway-317/config.deb.txt?distro=debian&codename=$(lsb_release -sc)" |
+      tee /etc/apt/sources.list.d/kong-gateway-317.list >/dev/null
   - apt-get update -qq
-  - install_packages -qqy kong-enterprise-edition=3.13.0.0
+  - install_packages -qqy kong-enterprise-edition=3.17.0.0
   - |
     os db create \
       --db-type postgresql \
@@ -51,7 +51,7 @@ uninstallCmdSteps:
 uninstallFilePaths:
   - /etc/kong
   - /usr/local/kong
-  - /etc/apt/sources.list.d/kong-gateway-313.list
-  - /usr/share/keyrings/kong-gateway-313-archive-keyring.gpg
-estimatedSizeBytes: 214958080
+  - /etc/apt/sources.list.d/kong-gateway-317.list
+  - /usr/share/keyrings/kong-gateway-317-archive-keyring.gpg
+estimatedSizeBytes: 293601280
 avatarUrl: https://goinfinite.github.io/os-services/webserver/kong/assets/avatar.png
