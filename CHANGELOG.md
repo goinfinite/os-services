@@ -3,6 +3,9 @@
 ## Services v2
 
 ```log
+2.2.7 - 2026/12/22
+feat(opensearch): enable OpenSearch 3.x on v2 and drop unsupported 2.x versions
+
 2.2.6 - 2026/12/22
 feat(kong): install Kong 3.17 from native Debian Trixie packages (Issue #91)
 
