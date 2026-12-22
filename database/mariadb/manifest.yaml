@@ -10,21 +10,11 @@ versions:
   - 13.1
   - 12.3
   - 11.8
-  - 11.4
-  - 10.11
 portBindings:
   - 3306/tcp
 startCmd: /usr/bin/mariadbd-safe
 installCmdSteps:
-  - |
-    mariadbVersion="%version%"
-    mariadbRepoArgs=(--mariadb-server-version="${mariadbVersion}")
-    if [ "$(lsb_release -cs)" = "trixie" ]; then
-      case "$mariadbVersion" in
-        10.11|11.[0-7]*) mariadbRepoArgs+=(--os-type=debian --os-version=bookworm) ;;
-      esac
-    fi
-    curl -skL https://r.mariadb.com/downloads/mariadb_repo_setup | bash -s -- "${mariadbRepoArgs[@]}"
+  - curl -skL https://r.mariadb.com/downloads/mariadb_repo_setup | bash -s -- --mariadb-server-version=%version%
   - for f in /etc/apt/sources.list.d/mariadb.list /etc/apt/sources.list.d/mariadb.sources; do [ -f "$f" ] && sed -i '/# MariaDB MaxScale/,/^$/d' "$f"; done
   - apt-get update -qq
   - install_packages mariadb-server mariadb-client

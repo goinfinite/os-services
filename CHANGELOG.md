@@ -3,6 +3,10 @@
 ## Services v2
 
 ```log
+2.2.5 - 2026/12/22
+fix(mariadb): keep only trixie-supported versions on v2
+fix(kong): drop bookworm package fallback from v2
+
 2.2.4 - 2026/12/22
 feat(mariadb): add 13.1 and support trixie via bookworm packages
 fix(mariadb): drop EOL 10.6 version and refresh apt index
