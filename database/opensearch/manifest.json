@@ -61,6 +61,7 @@
     "/usr/share/opensearch/",
     "/usr/share/keyrings/opensearch-keyring",
     "/etc/apt/sources.list.d/opensearch-3.x.list",
+    "/etc/apt/sources.list.d/opensearch-2.x.list",
     "/root/.opensearchpass"
   ],
   "execUser": "opensearch",
