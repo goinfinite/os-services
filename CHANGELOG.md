@@ -6,7 +6,7 @@
 2.2.5 - 2026/12/22
 fix(mariadb): keep only trixie-supported versions on v2
 fix(kong): drop bookworm package fallback from v2
-fix(ruby): install webrick gem only for Ruby 3.x/4.x
+fix(ruby): install patched webrick gem for Ruby 2.4+
 
 2.2.4 - 2026/12/22
 feat(mariadb): add 13.1 and support trixie via bookworm packages
