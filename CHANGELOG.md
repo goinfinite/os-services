@@ -3,6 +3,9 @@
 ## Services v2
 
 ```log
+2.2.8 - 2026/12/23
+fix(opensearch): stub systemctl during package install so the postinst succeeds under supervisord
+
 2.2.7 - 2026/12/22
 feat(opensearch): enable OpenSearch 3.x on v2 and drop unsupported 2.x versions
 
